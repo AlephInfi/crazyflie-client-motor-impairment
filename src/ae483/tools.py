@@ -198,31 +198,73 @@ def only_in_flight(data_drone, data_mocap=None, t_interval=None):
         assert(np.allclose(data_drone['time'], data_mocap['time']))
 
 
-def rough_time_shift(raw_data_mocap, t, z_drone, t_min_offset=0.):
+def rough_time_shift(raw_data_mocap, t, z_drone, t_min_offset=0., min_overlap=0.25):
     """
-    Find a value of t_shift that roughly aligns mocap data with
-    drone data by cross-correlation on z.
+    Find a value of t_shift that roughly aligns mocap data with drone data by
+    normalized cross-correlation on z.
+
+    Each candidate shift is scored by the correlation coefficient of the
+    samples where the two records overlap. This score is between -1 and 1 no
+    matter how long the overlap is, so scores at different shifts can be
+    compared.
+
+    The sum of products that correlate returns cannot be compared this way. It
+    grows with both the length of the overlap and the size of the samples in
+    it, so its largest value can occur at a shift that is wrong by a minute.
+
+    Shifts leaving less than min_overlap of the record overlapping are
+    rejected, because a short overlap can match by luck.
     """
 
-    # Get time step
     dt = t[1] - t[0]
 
-    # Resample mocap data with no time shift
-    resampled_data_mocap = resample_data_mocap(
+    # Resample mocap data with no time shift, so z_mocap and z_drone are
+    # sampled at the same times
+    z_mocap = resample_data_mocap(
         raw_data_mocap,
         t,
         t_shift=0.,
         t_min_offset=t_min_offset,
-    )
+    )['z']
+    n = z_drone.size
 
-    # Get z estimate (untransformed)
-    z_mocap = resampled_data_mocap['z']
+    # Compute the sum of products at every lag
+    sum_xy = correlate(z_drone, z_mocap, mode='full')
+    lags = correlation_lags(n, n, mode='full')
 
-    # Do cross-correlation, subtracting the mean first so that a constant
-    # offset has no effect on the result.
-    correlation = correlate(z_drone - z_drone.mean(),
-                            z_mocap - z_mocap.mean(), mode='full')
-    lags = correlation_lags(z_drone.size, z_mocap.size, mode='full')
+    # Find where the overlap starts in each record, and how many samples it has
+    i = np.maximum(lags, 0)
+    j = np.maximum(-lags, 0)
+    m = n - np.abs(lags)
+
+    # Define a function that sums x over the overlap at every lag, by
+    # differencing a running total
+    def sum_over_overlap(x, start):
+        running_total = np.concatenate(([0.], np.cumsum(x)))
+        return running_total[start + m] - running_total[start]
+
+    # Apply that function to get the sums and sums of squares that the
+    # correlation coefficient needs
+    sum_x = sum_over_overlap(z_drone, i)
+    sum_y = sum_over_overlap(z_mocap, j)
+    sum_xx = sum_over_overlap(z_drone**2, i)
+    sum_yy = sum_over_overlap(z_mocap**2, j)
+
+    # Compute the correlation coefficient at every lag
+    with np.errstate(divide='ignore', invalid='ignore'):
+        correlation = ((sum_xy - sum_x * sum_y / m)
+                       / np.sqrt((sum_xx - sum_x**2 / m) * (sum_yy - sum_y**2 / m)))
+
+    # Reject lags where a record is flat over the overlap, and lags with too
+    # little overlap
+    correlation[~np.isfinite(correlation)] = -np.inf
+    correlation[m < min_overlap * n] = -np.inf
+    if not np.isfinite(correlation).any():
+        raise Exception(
+            'Could not align the mocap data with the drone data. Check that '
+            'both recordings are of the same flight.'
+        )
+
     return lags[np.argmax(correlation)] * dt
 
 

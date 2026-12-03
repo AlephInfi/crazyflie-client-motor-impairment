@@ -261,7 +261,7 @@ class CrazyflieClient:
     # NEW: sending control gains
     #
 
-    def set_gains(self, gains, tolerance=1e-6, timeout=10.):
+    def set_gains(self, gains, tolerance=1e-6, timeout=10., group=GAIN_GROUP):
         """
         Send control gains to the drone, then read them back to confirm they
         arrived. Pass None if this flight does not use a custom controller.
@@ -270,14 +270,17 @@ class CrazyflieClient:
         "ae483g" group must be given a value, and nothing else may be. That
         way a mismatch between the firmware you flashed and the gains your
         notebook produced is caught here, on the ground, instead of in the air.
+
+        group is the parameter group that holds the gains: "ae483g" for
+        controller_ae483.c, "ae483q" for controller_quat.c.
         """
         if gains is None:
             return
 
-        declared = set(self.cf.param.toc.toc.get(GAIN_GROUP, {}).keys())
+        declared = set(self.cf.param.toc.toc.get(group, {}).keys())
         if not declared:
             raise Exception(
-                f'CrazyflieClient: The firmware on this drone has no "{GAIN_GROUP}" '
+                f'CrazyflieClient: The firmware on this drone has no "{group}" '
                 f'parameters, so there is nowhere to put your gains. Did you paste the '
                 f'parameter block into controller_ae483.c, then build and flash?'
             )
@@ -313,7 +316,7 @@ class CrazyflieClient:
         self.cf.param.set_value(GAINS_ARE_SET_PARAM, 0)
 
         for name in sorted(declared):
-            self.cf.param.set_value(f'{GAIN_GROUP}.{name}', float(gains[name]))
+            self.cf.param.set_value(f'{group}.{name}', float(gains[name]))
 
         # Read every gain back. Values are stored as 32-bit floats on the drone,
         # so compare with a tolerance rather than for equality. The conversion
@@ -328,7 +331,7 @@ class CrazyflieClient:
             wrong = []
             for name in sorted(declared):
                 desired = float(gains[name])
-                actual = float(self.cf.param.get_value(f'{GAIN_GROUP}.{name}'))
+                actual = float(self.cf.param.get_value(f'{group}.{name}'))
                 if abs(actual - desired) > tolerance * max(1., abs(desired)):
                     wrong.append((name, desired, actual))
             if not wrong:

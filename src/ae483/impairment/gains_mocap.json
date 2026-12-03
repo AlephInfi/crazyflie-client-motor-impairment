@@ -1,0 +1,97 @@
+{
+  "created": "2026-12-02T18:15:54",
+  "group": "ae483m",
+  "structure": {},
+  "gains": {
+    "l_p_x_p_x_m": 12.657319128938497,
+    "l_theta_p_x_m": 0.09313481933433496,
+    "l_v_x_p_x_m": 28.93214982149785,
+    "l_b_y_p_x_m": -0.0025880189107617894,
+    "l_d_x_p_x_m": 21.30783944826253,
+    "l_p_y_p_y_m": 13.525050364918133,
+    "l_phi_p_y_m": -0.12476199568242771,
+    "l_v_y_p_y_m": 28.416254698863906,
+    "l_b_x_p_y_m": 0.0026370823097642345,
+    "l_d_y_p_y_m": 20.171474955858745,
+    "l_p_z_p_z_m": 18.358744367942872,
+    "l_v_z_p_z_m": 71.60174719560811,
+    "l_psi_psi_m": 8.062128684192334,
+    "l_p_x_theta_m": 0.40880705562080716,
+    "l_theta_theta_m": 6.44851547040066,
+    "l_v_x_theta_m": 7.799240107526236,
+    "l_b_y_theta_m": -0.17856755831153256,
+    "l_d_x_theta_m": -1.3555345993712715,
+    "l_p_y_phi_m": -0.3946297068552271,
+    "l_phi_phi_m": 6.806581177448645,
+    "l_v_y_phi_m": -8.01512454527354,
+    "l_b_x_phi_m": -0.14349982703249564,
+    "l_d_y_phi_m": 1.1725123477266235
+  },
+  "sections": {
+    "observer": {
+      "created": "2026-12-02T18:15:54",
+      "names": [
+        "l_p_x_p_x_m",
+        "l_theta_p_x_m",
+        "l_v_x_p_x_m",
+        "l_b_y_p_x_m",
+        "l_d_x_p_x_m",
+        "l_p_y_p_y_m",
+        "l_phi_p_y_m",
+        "l_v_y_p_y_m",
+        "l_b_x_p_y_m",
+        "l_d_y_p_y_m",
+        "l_p_z_p_z_m",
+        "l_v_z_p_z_m",
+        "l_psi_psi_m",
+        "l_p_x_theta_m",
+        "l_theta_theta_m",
+        "l_v_x_theta_m",
+        "l_b_y_theta_m",
+        "l_d_x_theta_m",
+        "l_p_y_phi_m",
+        "l_phi_phi_m",
+        "l_v_y_phi_m",
+        "l_b_x_phi_m",
+        "l_d_y_phi_m"
+      ],
+      "structure": {
+        "p_x_m": [
+          "p_x",
+          "theta",
+          "v_x",
+          "b_y",
+          "d_x"
+        ],
+        "p_y_m": [
+          "p_y",
+          "phi",
+          "v_y",
+          "b_x",
+          "d_y"
+        ],
+        "p_z_m": [
+          "p_z",
+          "v_z"
+        ],
+        "psi_m": [
+          "psi"
+        ],
+        "theta_m": [
+          "p_x",
+          "theta",
+          "v_x",
+          "b_y",
+          "d_x"
+        ],
+        "phi_m": [
+          "p_y",
+          "phi",
+          "v_y",
+          "b_x",
+          "d_y"
+        ]
+      }
+    }
+  }
+}

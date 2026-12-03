@@ -88,15 +88,18 @@ def gain_names(structure):
     return names
 
 
-def export_declarations(structure):
+def export_declarations(structure, names=None):
     """Print the C code that declares each gain. Paste this into
-    controller_ae483.c, near the top, with the other variables."""
+    controller_ae483.c, near the top, with the other variables.
+
+    Pass names (e.g. observer_gain_names(...)) instead of a controller
+    structure to declare some other list of gains."""
     print('// Gains (these are set by flight.py - do not edit the values here)')
-    for name in gain_names(structure):
+    for name in (gain_names(structure) if names is None else names):
         print(f'static float {name} = 0.0f;')
 
 
-def export_parameter_block(structure):
+def export_parameter_block(structure, group=GAIN_GROUP, names=None):
     """Print the C code that makes each gain a parameter. Paste this into
     controller_ae483.c, at the bottom, with the other parameter groups.
 
@@ -104,19 +107,24 @@ def export_parameter_block(structure):
     file. The group name, and the ruler comments above it, start just after
     "PARAM_GROUP_START(". Each parameter name lines up with the word "name" in
     the second ruler comment, and each pointer sits 25 characters after that.
+
+    group is the parameter group ("ae483g" for controller_ae483.c, "ae483q"
+    for controller_quat.c). names replaces the names implied by structure.
     """
+    names = gain_names(structure) if names is None else names
+    _check_name_lengths(names, group)
     group_column = len('PARAM_GROUP_START(')
-    name_column = group_column + len(GAIN_GROUP) + 1   # just past "group."
+    name_column = group_column + len(group) + 1   # just past "group."
     pointer_column = name_column + 25
     ruler = ''.join(str((n + 1) % 10) for n in range(MAX_TOTAL_LENGTH + 1))
 
     print(f'//{" " * (group_column - 2)}{ruler} <-- max total length')
-    print(f'//{" " * (group_column - 2)}group{" " * max(1, len(GAIN_GROUP) - len("group"))}.name')
-    print(f'PARAM_GROUP_START({GAIN_GROUP})')
-    for name in gain_names(structure):
+    print(f'//{" " * (group_column - 2)}group{" " * max(1, len(group) - len("group"))}.name')
+    print(f'PARAM_GROUP_START({group})')
+    for name in names:
         print(f'{"PARAM_ADD(PARAM_FLOAT,":<{name_column}}'
               f'{name + ",":<{pointer_column - name_column}}&{name})')
-    print(f'PARAM_GROUP_STOP({GAIN_GROUP})')
+    print(f'PARAM_GROUP_STOP({group})')
 
 
 def export_controller(structure, s_with_des):
@@ -142,13 +150,20 @@ def export_controller(structure, s_with_des):
         print(f'{input_name} = {equilibrium_name(input_name)} - ({body});')
 
 
-def export_gains(K, structure, s, i, i_eq, filename='gains.json', verbose=True):
+def export_gains(K, structure, s, i, i_eq, filename='gains.json', verbose=True,
+                 section='controller', group=GAIN_GROUP):
     """
     Write the gain values to a JSON file for flight.py to send to the drone.
 
     Every gain in the structure is written, including those that came out at or
     near zero. That matters: if a gain were left out, the drone would keep
     whatever value it had from your previous flight.
+
+    One file can hold the gains of several designs - for example the
+    controller (section='controller', from this function) and the observer
+    (section='observer', from export_observer_gains) - because the drone
+    expects all of them in the same parameter group. Writing a section
+    replaces every gain that section wrote before and keeps the others.
     """
     K = np.asarray(K, dtype=float)
     s_name = [_name_of(x) for x in s]
@@ -162,22 +177,128 @@ def export_gains(K, structure, s, i, i_eq, filename='gains.json', verbose=True):
             col = s_name.index(state_name)
             gains[gain_name(input_name, state_name)] = float(K[row, col])
 
-    _check_name_lengths(list(gains.keys()))
+    _write_gains_section(filename, section, gains, structure, group, verbose)
 
-    contents = {
-        'created': datetime.now().isoformat(timespec='seconds'),
+
+def observer_structure(A_obs, C_obs, s_obs, o):
+    """
+    Return a dict that says which states each output's observer gains correct,
+    e.g. {'n_x': ['theta', 'v_x'], 'n_y': ['phi', 'v_y'], 'r': ['p_z', 'v_z']}.
+
+    This is gain_structure() applied to the dual system (A^T, C^T): like the
+    controller structure, it comes from the model, not from the weights.
+    """
+    return gain_structure(np.asarray(A_obs).T, np.asarray(C_obs).T, s_obs, o)
+
+
+def observer_gain_name(state_name, output_name):
+    """The name of the observer gain that corrects a state with an output error."""
+    return f'l_{state_name}_{output_name}'
+
+
+def observer_gain_names(structure):
+    names = []
+    for output_name, state_names in structure.items():
+        for state_name in state_names:
+            names.append(observer_gain_name(state_name, output_name))
+    return names
+
+
+def export_observer_gains(L, structure, s_obs, o, filename='gains.json', verbose=True,
+                          section='observer', group=GAIN_GROUP, tol=1e-6):
+    """
+    Write the observer gain matrix L to the gains file (in its own section), so
+    that flight.py sends it to the drone along with the control gains.
+
+    The observer on the drone updates each state as
+
+        x += dt * (f(x, u) - sum over outputs of l_<x>_<output> * <output>_err)
+
+    where <output>_err = (C x + D u - y) for that output. Entries of L outside
+    the structure must be (numerically) zero - otherwise the firmware, which
+    only has the gains in the structure, would be implementing a different L.
+    """
+    L = np.asarray(L, dtype=float)
+    s_name = [_name_of(x) for x in s_obs]
+    o_name = [_name_of(x) for x in o]
+    gains = {}
+    used = np.zeros(L.shape, dtype=bool)
+    for output_name, state_names in structure.items():
+        col = o_name.index(output_name)
+        for state_name in state_names:
+            row = s_name.index(state_name)
+            gains[observer_gain_name(state_name, output_name)] = float(L[row, col])
+            used[row, col] = True
+    scale = max(1.0, float(np.abs(L).max()))
+    if np.any(np.abs(L[~used]) > tol * scale):
+        raise ValueError(f'L has nonzero entries outside the observer structure:\n{L}')
+    _write_gains_section(filename, section, gains, structure, group, verbose)
+
+
+def _write_gains_section(filename, section, gains, structure, group, verbose):
+    _check_name_lengths(list(gains.keys()), group)
+    created = datetime.now().isoformat(timespec='seconds')
+
+    # Start from what is already in the file, minus whatever this section wrote
+    # last time. A file from before sections existed belongs to 'controller'.
+    path = Path(filename)
+    contents = {}
+    if path.exists():
+        with open(path, 'r') as f:
+            contents = json.load(f)
+    sections = contents.get('sections')
+    if sections is None:
+        old = contents.get('gains', {})
+        sections = {'controller': {'created': contents.get('created'),
+                                   'names': list(old.keys()),
+                                   'structure': contents.get('structure', {})}} if old else {}
+    if contents.get('group', group) != group:
+        raise ValueError(f'{filename} holds gains for parameter group "{contents["group"]}", not "{group}"')
+    previous = set(sections.get(section, {}).get('names', []))
+    all_gains = {k: v for k, v in contents.get('gains', {}).items() if k not in previous}
+    clash = sorted(set(all_gains) & set(gains))
+    if clash:
+        raise ValueError(f'These gains already belong to another section of {filename}: {clash}')
+    all_gains.update(gains)
+    sections[section] = {
+        'created': created,
+        'names': list(gains.keys()),
         'structure': {k: list(v) for k, v in structure.items()},
-        'gains': gains,
     }
 
-    with open(filename, 'w') as f:
+    contents = {
+        'created': created,
+        'group': group,
+        # Kept at the top level for code that reads the controller structure
+        'structure': sections.get('controller', {}).get('structure', {}),
+        'gains': all_gains,
+        'sections': sections,
+    }
+    temporary = path.with_name(path.name + '.partial')
+    with open(temporary, 'w') as f:
         json.dump(contents, f, indent=2, sort_keys=False)
+    temporary.replace(path)
 
     if verbose:
-        print(f'Wrote {len(gains)} gains to {filename} at {contents["created"]}')
+        print(f'Wrote {len(gains)} {section} gains to {filename} at {created} '
+              f'(file now has {len(all_gains)} gains: '
+              + ', '.join(f'{k} {v["created"]}' for k, v in sections.items()) + ')')
         width = max(len(name) for name in gains)
         for name, value in gains.items():
             print(f'  {name:{width}s} = {value: .8f}')
+
+
+def read_gains(filename):
+    """Read a gains file. Returns (gains, created), where created describes
+    when each section was written, e.g. 'controller 2026-11-22T10:00:00, ...'."""
+    with open(filename, 'r') as f:
+        contents = json.load(f)
+    sections = contents.get('sections')
+    if sections:
+        created = ', '.join(f'{k} {v["created"]}' for k, v in sections.items())
+    else:
+        created = contents.get('created')
+    return contents['gains'], created
 
 
 def gains_as_text(gains, decimals=4):
@@ -185,6 +306,18 @@ def gains_as_text(gains, decimals=4):
     Format control gains compactly, one line per input, in the same order they
     appear in the equations of your controller.
     """
+    # Observer gains (l_<state>_<output>) go on a line of their own, after the
+    # control gains.
+    observer = {k: v for k, v in gains.items() if k.startswith('l_')}
+    gains = {k: v for k, v in gains.items() if not k.startswith('l_')}
+    text = _control_gains_as_text(gains, decimals) if gains else ''
+    if observer:
+        line = '  '.join(f'{k[len("l_"):]} {v:{decimals + 4}.{decimals}f}' for k, v in observer.items())
+        text += ('\n' if text else '') + f'observer:  {line}'
+    return text
+
+
+def _control_gains_as_text(gains, decimals):
     # Work out the labels and column widths first, so that every line lines up.
     # Each gain is named k_<input>_<state>, and the name of the input is known
     # from the eq_<input> entry that comes just before its gains - so there is
@@ -330,10 +463,11 @@ def _name_of(symbol):
     return symbol.name if hasattr(symbol, 'name') else str(symbol)
 
 
-def _check_name_lengths(names):
-    too_long = [name for name in names if len(name) > MAX_NAME_LENGTH]
+def _check_name_lengths(names, group=GAIN_GROUP):
+    max_name_length = MAX_TOTAL_LENGTH - len(group)
+    too_long = [name for name in names if len(name) > max_name_length]
     if too_long:
         raise ValueError(
-            f'These parameter names are longer than {MAX_NAME_LENGTH} characters, '
-            f'which is the most that fits in "{GAIN_GROUP}.<name>": {too_long}'
+            f'These parameter names are longer than {max_name_length} characters, '
+            f'which is the most that fits in "{group}.<name>": {too_long}'
         )
